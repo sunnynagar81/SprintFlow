@@ -4,6 +4,7 @@ import { Role } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { HttpError } from '../lib/errors';
 import { getMembership, requireRole } from '../lib/access';
+import { cacheDel, cacheGet, cacheKeys, cacheSet } from '../lib/redis';
 import { requireAuth, AuthedRequest } from '../middleware/requireAuth';
 
 const router = Router();
@@ -19,14 +20,28 @@ router.post('/workspaces/:workspaceId/projects', async (req: AuthedRequest, res)
 
   const data = projectSchema.parse(req.body);
   const project = await prisma.project.create({ data: { name: data.name, workspaceId } });
+
+  await cacheDel(cacheKeys.workspaceProjects(workspaceId));
   res.status(201).json({ project });
 });
 
 router.get('/workspaces/:workspaceId/projects', async (req: AuthedRequest, res) => {
   const workspaceId = req.params.workspaceId as string;
+  // Membership is checked before reading the cache, so non-members never see cached data.
   await getMembership(req.userId!, workspaceId);
+
+  const key = cacheKeys.workspaceProjects(workspaceId);
+  const cached = await cacheGet<{ projects: unknown[] }>(key);
+  if (cached) {
+    res.setHeader('X-Cache', 'HIT');
+    return res.json(cached);
+  }
+
   const projects = await prisma.project.findMany({ where: { workspaceId }, orderBy: { createdAt: 'asc' } });
-  res.json({ projects });
+  const body = { projects };
+  await cacheSet(key, body);
+  res.setHeader('X-Cache', 'MISS');
+  res.json(body);
 });
 
 // Single project details, for the board header. Requires membership in its workspace.
@@ -40,12 +55,16 @@ router.get('/projects/:projectId', async (req: AuthedRequest, res) => {
 
 // Only Admins can delete a project.
 router.delete('/projects/:projectId', async (req: AuthedRequest, res) => {
-  const project = await prisma.project.findUnique({ where: { id: (req.params.projectId as string) } });
+  const projectId = req.params.projectId as string;
+  const project = await prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw new HttpError(404, 'Project not found');
   const me = await getMembership(req.userId!, project.workspaceId);
   requireRole(me.role, [Role.ADMIN]);
 
   await prisma.project.delete({ where: { id: project.id } });
+
+  // Tasks are deleted with the project, so clear both cache entries.
+  await cacheDel(cacheKeys.workspaceProjects(project.workspaceId), cacheKeys.projectTasks(project.id));
   res.status(204).end();
 });
 

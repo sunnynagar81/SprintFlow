@@ -4,6 +4,7 @@ import { Role, TaskStatus } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { HttpError } from '../lib/errors';
 import { getMembership } from '../lib/access';
+import { cacheDel, cacheGet, cacheKeys, cacheSet } from '../lib/redis';
 import { requireAuth, AuthedRequest } from '../middleware/requireAuth';
 
 const router = Router();
@@ -24,6 +25,7 @@ const updateTaskSchema = z.object({
 });
 
 // Loads a project and confirms the user belongs to its workspace.
+// This always runs before any cache read, so cached data is never served to non-members.
 async function loadProjectForUser(projectId: string, userId: string) {
   const project = await prisma.project.findUnique({ where: { id: projectId } });
   if (!project) throw new HttpError(404, 'Project not found');
@@ -40,18 +42,32 @@ async function assertAssigneeInWorkspace(assigneeId: string | null | undefined, 
   if (!m) throw new HttpError(400, 'Assignee must be a member of this workspace');
 }
 
+// Board data for one project. Served from Redis when possible.
 router.get('/projects/:projectId/tasks', async (req: AuthedRequest, res) => {
-  await loadProjectForUser((req.params.projectId as string), req.userId!);
+  const projectId = req.params.projectId as string;
+  await loadProjectForUser(projectId, req.userId!);
+
+  const key = cacheKeys.projectTasks(projectId);
+  const cached = await cacheGet<{ tasks: unknown[] }>(key);
+  if (cached) {
+    res.setHeader('X-Cache', 'HIT');
+    return res.json(cached);
+  }
+
   const tasks = await prisma.task.findMany({
-    where: { projectId: (req.params.projectId as string) },
+    where: { projectId },
     include: { assignee: { select: { id: true, name: true } } },
     orderBy: [{ status: 'asc' }, { position: 'asc' }, { createdAt: 'asc' }],
   });
-  res.json({ tasks });
+  const body = { tasks };
+  await cacheSet(key, body);
+  res.setHeader('X-Cache', 'MISS');
+  res.json(body);
 });
 
 router.post('/projects/:projectId/tasks', async (req: AuthedRequest, res) => {
-  const { project } = await loadProjectForUser((req.params.projectId as string), req.userId!);
+  const projectId = req.params.projectId as string;
+  const { project } = await loadProjectForUser(projectId, req.userId!);
   const data = createTaskSchema.parse(req.body);
   await assertAssigneeInWorkspace(data.assigneeId, project.workspaceId);
 
@@ -71,13 +87,16 @@ router.post('/projects/:projectId/tasks', async (req: AuthedRequest, res) => {
     },
     include: { assignee: { select: { id: true, name: true } } },
   });
+
+  await cacheDel(cacheKeys.projectTasks(project.id));
   res.status(201).json({ task });
 });
 
 // Any workspace member can update a task (move it, rename it, reassign it).
 router.patch('/tasks/:taskId', async (req: AuthedRequest, res) => {
+  const taskId = req.params.taskId as string;
   const task = await prisma.task.findUnique({
-    where: { id: (req.params.taskId as string) },
+    where: { id: taskId },
     include: { project: true },
   });
   if (!task) throw new HttpError(404, 'Task not found');
@@ -91,13 +110,16 @@ router.patch('/tasks/:taskId', async (req: AuthedRequest, res) => {
     data,
     include: { assignee: { select: { id: true, name: true } } },
   });
+
+  await cacheDel(cacheKeys.projectTasks(task.projectId));
   res.json({ task: updated });
 });
 
 // Deleting a task: its creator, or an Admin / Project Manager.
 router.delete('/tasks/:taskId', async (req: AuthedRequest, res) => {
+  const taskId = req.params.taskId as string;
   const task = await prisma.task.findUnique({
-    where: { id: (req.params.taskId as string) },
+    where: { id: taskId },
     include: { project: true },
   });
   if (!task) throw new HttpError(404, 'Task not found');
@@ -106,6 +128,8 @@ router.delete('/tasks/:taskId', async (req: AuthedRequest, res) => {
   if (!canDelete) throw new HttpError(403, 'You can only delete tasks you created');
 
   await prisma.task.delete({ where: { id: task.id } });
+
+  await cacheDel(cacheKeys.projectTasks(task.projectId));
   res.status(204).end();
 });
 
