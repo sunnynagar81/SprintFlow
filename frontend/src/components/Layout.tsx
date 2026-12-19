@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { api, Workspace } from '../api';
 import { useAuth } from '../auth';
 import Avatar from './Avatar';
 
-export default function Layout() {
+export default function Layout({ children }: { children?: ReactNode }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -56,9 +56,7 @@ export default function Layout() {
         </div>
       </aside>
 
-      <div className="content">
-        <Outlet />
-      </div>
+      <div className="content">{children ?? <Outlet />}</div>
     </div>
   );
 }
