@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma';
 import { HttpError } from '../lib/errors';
 import { getMembership } from '../lib/access';
 import { cacheDel, cacheGet, cacheKeys, cacheSet } from '../lib/redis';
+import { emitToProject } from '../lib/realtime';
 import { requireAuth, AuthedRequest } from '../middleware/requireAuth';
 
 const router = Router();
@@ -89,6 +90,7 @@ router.post('/projects/:projectId/tasks', async (req: AuthedRequest, res) => {
   });
 
   await cacheDel(cacheKeys.projectTasks(project.id));
+  emitToProject(project.id, 'task:created', { task, actorId: req.userId });
   res.status(201).json({ task });
 });
 
@@ -112,6 +114,7 @@ router.patch('/tasks/:taskId', async (req: AuthedRequest, res) => {
   });
 
   await cacheDel(cacheKeys.projectTasks(task.projectId));
+  emitToProject(task.projectId, 'task:updated', { task: updated, actorId: req.userId });
   res.json({ task: updated });
 });
 
@@ -130,6 +133,7 @@ router.delete('/tasks/:taskId', async (req: AuthedRequest, res) => {
   await prisma.task.delete({ where: { id: task.id } });
 
   await cacheDel(cacheKeys.projectTasks(task.projectId));
+  emitToProject(task.projectId, 'task:deleted', { id: task.id, actorId: req.userId });
   res.status(204).end();
 });
 

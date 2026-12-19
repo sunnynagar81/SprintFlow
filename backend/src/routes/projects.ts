@@ -5,6 +5,7 @@ import { prisma } from '../lib/prisma';
 import { HttpError } from '../lib/errors';
 import { getMembership, requireRole } from '../lib/access';
 import { cacheDel, cacheGet, cacheKeys, cacheSet } from '../lib/redis';
+import { emitToProject } from '../lib/realtime';
 import { requireAuth, AuthedRequest } from '../middleware/requireAuth';
 
 const router = Router();
@@ -61,6 +62,9 @@ router.delete('/projects/:projectId', async (req: AuthedRequest, res) => {
   const me = await getMembership(req.userId!, project.workspaceId);
   requireRole(me.role, [Role.ADMIN]);
 
+    // Tell anyone viewing this board before it disappears.
+  emitToProject(project.id, 'project:deleted', { id: project.id });
+  
   await prisma.project.delete({ where: { id: project.id } });
 
   // Tasks are deleted with the project, so clear both cache entries.

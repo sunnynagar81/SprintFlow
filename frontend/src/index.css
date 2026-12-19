@@ -282,3 +282,9 @@ html { scroll-behavior: smooth; }
 .cta-band p { color: #e0e7ff; margin: 0 0 1.5rem; }
 .cta-band .btn.primary { background: #fff; color: var(--brand-dark); box-shadow: none; }
 .landing-footer { text-align: center; padding: 2rem; color: var(--muted); font-size: .88rem; border-top: 1px solid var(--line); }
+
+/* ---------- Live indicator ---------- */
+.live-pill { display: inline-flex; align-items: center; gap: .4rem; font-size: .78rem; font-weight: 600; color: var(--muted); background: #fff; border: 1px solid var(--line); padding: .3rem .7rem; border-radius: 999px; }
+.live-pill i { width: 8px; height: 8px; border-radius: 50%; background: #cbd5e1; }
+.live-pill.on { color: #047857; }
+.live-pill.on i { background: #10b981; box-shadow: 0 0 0 4px rgba(16, 185, 129, .2); }

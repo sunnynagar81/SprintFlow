@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import http from 'http';
 import express from 'express';
 import cors from 'cors';
 import authRoutes from './routes/auth';
@@ -7,6 +8,7 @@ import projectRoutes from './routes/projects';
 import taskRoutes from './routes/tasks';
 import { errorHandler } from './middleware/errorHandler';
 import { redisStatus } from './lib/redis';
+import { initSocket } from './lib/socket';
 
 export const app = express();
 
@@ -23,7 +25,11 @@ app.use('/api', taskRoutes);
 
 app.use(errorHandler);
 
+// HTTP and WebSocket share one server, so they run on the same port.
+export const httpServer = http.createServer(app);
+initSocket(httpServer);
+
 if (require.main === module) {
   const port = Number(process.env.PORT) || 4000;
-  app.listen(port, () => console.log(`SprintFlow API running on http://localhost:${port}`));
+  httpServer.listen(port, () => console.log(`SprintFlow API + realtime on http://localhost:${port}`));
 }

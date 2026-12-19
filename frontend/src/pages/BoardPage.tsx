@@ -1,10 +1,11 @@
-import { DragEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, Project, Role, Task, TaskStatus, WorkspaceDetail } from '../api';
 import { useAuth } from '../auth';
 import Avatar from '../components/Avatar';
 import TaskModal from '../components/TaskModal';
 import { useToast } from '../components/Toast';
+import { getSocket } from '../lib/socket';
 
 const COLUMNS: { status: TaskStatus; label: string; color: string }[] = [
   { status: 'TODO', label: 'To Do', color: '#94a3b8' },
@@ -16,6 +17,7 @@ export default function BoardPage() {
   const { projectId = '' } = useParams();
   const { user } = useAuth();
   const toast = useToast();
+  const navigate = useNavigate();
   const [project, setProject] = useState<Project | null>(null);
   const [ws, setWs] = useState<WorkspaceDetail | null>(null);
   const [tasks, setTasks] = useState<Task[] | null>(null);
@@ -24,6 +26,11 @@ export default function BoardPage() {
   const [creatingIn, setCreatingIn] = useState<TaskStatus | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [overColumn, setOverColumn] = useState<TaskStatus | null>(null);
+  const [live, setLive] = useState(false);
+
+  // Keep the latest toast function in a ref so the socket effect doesn't re-run on every render.
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
 
   const load = useCallback(async () => {
     try {
@@ -41,6 +48,58 @@ export default function BoardPage() {
   }, [projectId]);
 
   useEffect(() => { load(); }, [load]);
+
+  // Real-time: join this project's room and apply changes made by teammates.
+  const userId = user?.id;
+  useEffect(() => {
+    if (!projectId) return;
+    const socket = getSocket();
+
+    const join = () => {
+      setLive(true);
+      socket.emit('project:join', projectId, (res: { ok: boolean; error?: string }) => {
+        if (!res.ok) toastRef.current.show(res.error ?? 'Live updates unavailable', 'error');
+      });
+    };
+    const onDisconnect = () => setLive(false);
+    const onCreated = ({ task, actorId }: { task: Task; actorId: string }) => {
+      if (actorId !== userId) toastRef.current.show(`New task: ${task.title}`);
+      setTasks((prev) => (prev && !prev.some((t) => t.id === task.id) ? [...prev, task] : prev));
+    };
+    const onUpdated = ({ task }: { task: Task }) => {
+      setTasks((prev) => prev?.map((t) => (t.id === task.id ? task : t)) ?? null);
+    };
+    const onDeleted = ({ id, actorId }: { id: string; actorId: string }) => {
+      if (actorId !== userId) toastRef.current.show('A task was deleted');
+      setTasks((prev) => prev?.filter((t) => t.id !== id) ?? null);
+    };
+    const onProjectDeleted = () => {
+      toastRef.current.show('This project was deleted', 'error');
+      navigate('/');
+    };
+
+    socket.on('connect', join);
+    socket.on('disconnect', onDisconnect);
+    socket.on('task:created', onCreated);
+    socket.on('task:updated', onUpdated);
+    socket.on('task:deleted', onDeleted);
+    socket.on('project:deleted', onProjectDeleted);
+
+    if (socket.connected) join();
+    else socket.connect();
+
+    return () => {
+      socket.emit('project:leave', projectId);
+      socket.off('connect', join);
+      socket.off('disconnect', onDisconnect);
+      socket.off('task:created', onCreated);
+      socket.off('task:updated', onUpdated);
+      socket.off('task:deleted', onDeleted);
+      socket.off('project:deleted', onProjectDeleted);
+      socket.disconnect();
+      setLive(false);
+    };
+  }, [projectId, userId, navigate]);
 
   const grouped = useMemo(() => {
     const g: Record<TaskStatus, Task[]> = { TODO: [], IN_PROGRESS: [], DONE: [] };
@@ -98,6 +157,9 @@ export default function BoardPage() {
           <h1>{project.name}</h1>
         </div>
         <div className="board-stats">
+          <span className={`live-pill ${live ? 'on' : ''}`} title={live ? 'Changes appear instantly' : 'Reconnecting…'}>
+            <i /> {live ? 'Live' : 'Connecting…'}
+          </span>
           <span><strong>{tasks.length}</strong> tasks</span>
           <span><strong>{grouped.DONE.length}</strong> done</span>
         </div>
