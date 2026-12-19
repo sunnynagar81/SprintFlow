@@ -1,15 +1,21 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, ApiError, Project, Role, WorkspaceDetail } from '../api';
+import Avatar from '../components/Avatar';
+import Modal from '../components/Modal';
+import { useToast } from '../components/Toast';
+import { roleLabel } from '../components/labels';
 
 export default function WorkspacePage() {
-  const { workspaceId } = useParams();
+  const { workspaceId = '' } = useParams();
+  const toast = useToast();
   const [ws, setWs] = useState<WorkspaceDetail | null>(null);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [error, setError] = useState('');
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [modal, setModal] = useState<'project' | 'invite' | null>(null);
   const [projectName, setProjectName] = useState('');
-  const [invite, setInvite] = useState({ email: '', role: 'DEVELOPER' as Role });
-  const [notice, setNotice] = useState('');
+  const [invite, setInvite] = useState<{ email: string; role: Role }>({ email: '', role: 'DEVELOPER' });
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -20,109 +26,162 @@ export default function WorkspacePage() {
       setWs(w.workspace);
       setProjects(p.projects);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not load workspace');
+      setLoadError(err instanceof ApiError ? err.message : 'Could not load workspace');
     }
   }, [workspaceId]);
 
   useEffect(() => { load(); }, [load]);
 
-  const canManageProjects = ws?.myRole === 'ADMIN' || ws?.myRole === 'PROJECT_MANAGER';
+  const canCreateProjects = ws?.myRole === 'ADMIN' || ws?.myRole === 'PROJECT_MANAGER';
   const isAdmin = ws?.myRole === 'ADMIN';
 
-  const createProject = async (e: FormEvent) => {
-    e.preventDefault();
-    setError('');
+  const run = async (fn: () => Promise<void>, success: string) => {
+    setBusy(true);
     try {
+      await fn();
+      toast.show(success, 'success');
+      setModal(null);
+      await load();
+    } catch (err) {
+      toast.show(err instanceof ApiError ? err.message : 'Something went wrong', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createProject = (e: FormEvent) => {
+    e.preventDefault();
+    run(async () => {
       await api(`/workspaces/${workspaceId}/projects`, { method: 'POST', body: JSON.stringify({ name: projectName }) });
       setProjectName('');
-      load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not create project');
-    }
+    }, 'Project created');
   };
 
-  const inviteMember = async (e: FormEvent) => {
+  const inviteMember = (e: FormEvent) => {
     e.preventDefault();
-    setError('');
-    setNotice('');
-    try {
+    run(async () => {
       await api(`/workspaces/${workspaceId}/members`, { method: 'POST', body: JSON.stringify(invite) });
-      setNotice(`Added ${invite.email} as ${invite.role.replace('_', ' ').toLowerCase()}`);
       setInvite({ email: '', role: 'DEVELOPER' });
-      load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not add member');
-    }
+    }, 'Member added');
   };
 
-  const deleteProject = async (id: string) => {
-    if (!confirm('Delete this project and all its tasks?')) return;
+  const deleteProject = async (p: Project) => {
+    if (!confirm(`Delete "${p.name}" and all its tasks? This cannot be undone.`)) return;
     try {
-      await api(`/projects/${id}`, { method: 'DELETE' });
+      await api(`/projects/${p.id}`, { method: 'DELETE' });
+      toast.show('Project deleted', 'success');
       load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not delete project');
+      toast.show(err instanceof ApiError ? err.message : 'Could not delete project', 'error');
     }
   };
 
-  if (error && !ws) return <main className="page"><div className="error">{error}</div></main>;
-  if (!ws) return <main className="page muted">Loading…</main>;
+  if (loadError) return <main className="page"><div className="alert error">{loadError}</div></main>;
+  if (!ws || !projects) {
+    return (
+      <main className="page">
+        <div className="skeleton title-skel" />
+        <div className="grid">{[0, 1, 2].map((i) => <div key={i} className="skeleton card-skel" />)}</div>
+      </main>
+    );
+  }
 
   return (
     <main className="page">
-      <h1>{ws.name}</h1>
-      <p className="muted">Your role: <span className="badge">{ws.myRole.replace('_', ' ')}</span></p>
-      {error && <div className="error">{error}</div>}
-      {notice && <div className="success">{notice}</div>}
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">Workspace</p>
+          <h1>{ws.name}</h1>
+          <span className={`role-pill role-${ws.myRole.toLowerCase()}`}>You are {roleLabel(ws.myRole)}</span>
+        </div>
+        {canCreateProjects && <button className="btn primary" onClick={() => setModal('project')}>+ New project</button>}
+      </header>
 
-      <section>
-        <h2>Projects</h2>
-        {projects.length === 0 && <p className="muted">No projects yet.</p>}
-        <div className="grid">
-          {projects.map((p) => (
-            <div key={p.id} className="card project-card">
-              <Link to={`/projects/${p.id}`}><strong>{p.name}</strong></Link>
-              {isAdmin && <button className="btn small danger" onClick={() => deleteProject(p.id)}>Delete</button>}
+      <section className="section">
+        <div className="section-head">
+          <h2>Projects <span className="count-pill">{projects.length}</span></h2>
+        </div>
+        {projects.length === 0 ? (
+          <div className="empty compact">
+            <div className="empty-icon">📋</div>
+            <h3>No projects yet</h3>
+            <p className="muted">{canCreateProjects ? 'Create a project to start adding tasks to a board.' : 'Ask an Admin or Project Manager to create one.'}</p>
+          </div>
+        ) : (
+          <div className="grid">
+            {projects.map((p, i) => (
+              <div key={p.id} className="project-card">
+                <Link to={`/projects/${p.id}`} className="project-link">
+                  <div className={`project-icon hue-${i % 4}`}>{p.name.charAt(0).toUpperCase()}</div>
+                  <strong>{p.name}</strong>
+                  <span className="muted small">Open board →</span>
+                </Link>
+                {isAdmin && (
+                  <button className="icon-btn danger" title="Delete project" onClick={() => deleteProject(p)} aria-label="Delete project">🗑</button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="section">
+        <div className="section-head">
+          <h2>Team <span className="count-pill">{ws.members.length}</span></h2>
+          {isAdmin && <button className="btn" onClick={() => setModal('invite')}>+ Invite member</button>}
+        </div>
+        <div className="panel">
+          {ws.members.map((m) => (
+            <div key={m.id} className="member-row">
+              <Avatar name={m.name} size={36} />
+              <div className="member-info">
+                <strong>{m.name}</strong>
+                <span className="muted small">{m.email}</span>
+              </div>
+              <span className={`role-pill role-${m.role.toLowerCase()}`}>{roleLabel(m.role)}</span>
             </div>
           ))}
         </div>
-        {canManageProjects && (
-          <form className="card inline-form" onSubmit={createProject}>
-            <h3>New project</h3>
-            <div className="row">
-              <input placeholder="Project name" value={projectName} onChange={(e) => setProjectName(e.target.value)} required minLength={2} />
-              <button className="btn primary">Create</button>
-            </div>
-          </form>
-        )}
       </section>
 
-      <section>
-        <h2>Members</h2>
-        <ul className="list">
-          {ws.members.map((m) => (
-            <li key={m.id}>
-              <span>{m.name} <span className="muted">{m.email}</span></span>
-              <span className="badge">{m.role.replace('_', ' ')}</span>
-            </li>
-          ))}
-        </ul>
-        {isAdmin && (
-          <form className="card inline-form" onSubmit={inviteMember}>
-            <h3>Invite a member</h3>
-            <p className="muted">They need to have a SprintFlow account first.</p>
-            <div className="row">
-              <input type="email" placeholder="Email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} required />
-              <select value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value as Role })}>
-                <option value="DEVELOPER">Developer</option>
-                <option value="PROJECT_MANAGER">Project Manager</option>
-                <option value="ADMIN">Admin</option>
-              </select>
-              <button className="btn primary">Invite</button>
-            </div>
+      {modal === 'project' && (
+        <Modal title="New project" onClose={() => setModal(null)}>
+          <form id="new-project" className="form" onSubmit={createProject}>
+            <label className="field">
+              <span>Project name</span>
+              <input autoFocus required minLength={2} maxLength={80} value={projectName} onChange={(e) => setProjectName(e.target.value)} placeholder="e.g. Website redesign" />
+            </label>
           </form>
-        )}
-      </section>
+          <div className="modal-actions">
+            <button className="btn" onClick={() => setModal(null)}>Cancel</button>
+            <button form="new-project" className="btn primary" disabled={busy}>{busy ? 'Creating…' : 'Create project'}</button>
+          </div>
+        </Modal>
+      )}
+
+      {modal === 'invite' && (
+        <Modal title="Invite a teammate" onClose={() => setModal(null)}>
+          <form id="invite" className="form" onSubmit={inviteMember}>
+            <label className="field">
+              <span>Email</span>
+              <input type="email" autoFocus required value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} placeholder="teammate@company.com" />
+              <em className="hint">They need a SprintFlow account first.</em>
+            </label>
+            <label className="field">
+              <span>Role</span>
+              <select value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value as Role })}>
+                <option value="DEVELOPER">Developer: works on tasks</option>
+                <option value="PROJECT_MANAGER">Project Manager: creates projects</option>
+                <option value="ADMIN">Admin: full control</option>
+              </select>
+            </label>
+          </form>
+          <div className="modal-actions">
+            <button className="btn" onClick={() => setModal(null)}>Cancel</button>
+            <button form="invite" className="btn primary" disabled={busy}>{busy ? 'Adding…' : 'Send invite'}</button>
+          </div>
+        </Modal>
+      )}
     </main>
   );
 }

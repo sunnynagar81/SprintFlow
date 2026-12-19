@@ -3,3 +3,4 @@ dist
 .env
 *.log
 *.tsbuildinfo
+tests/e2e/screenshots

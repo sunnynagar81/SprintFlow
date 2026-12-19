@@ -2,10 +2,13 @@ import { FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { ApiError } from '../api';
+import AuthShell from '../components/AuthShell';
+import { useToast } from '../components/Toast';
 
 export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -17,28 +20,30 @@ export default function LoginPage() {
     setBusy(true);
     try {
       await login(email, password);
+      toast.show('Welcome back!', 'success');
       navigate('/');
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not reach the server');
+      setError(err instanceof ApiError ? err.message : 'Could not reach the server. Is the API running?');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="auth-wrap">
-      <form className="card auth-card" onSubmit={submit}>
-        <h1>Log in</h1>
-        <label>Email
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />
+    <AuthShell title="Welcome back" subtitle="Log in to continue to your workspaces.">
+      <form className="form" onSubmit={submit}>
+        <label className="field">
+          <span>Email</span>
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus placeholder="you@company.com" />
         </label>
-        <label>Password
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        <label className="field">
+          <span>Password</span>
+          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required placeholder="Your password" />
         </label>
-        {error && <div className="error">{error}</div>}
-        <button className="btn primary" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>
-        <p className="muted">New here? <Link to="/signup">Create an account</Link></p>
+        {error && <div className="alert error">{error}</div>}
+        <button className="btn primary full lg" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>
       </form>
-    </div>
+      <p className="muted center-text">New to SprintFlow? <Link to="/signup" className="link">Create an account</Link></p>
+    </AuthShell>
   );
 }
