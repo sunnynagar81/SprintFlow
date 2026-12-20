@@ -1,5 +1,8 @@
 const TOKEN_KEY = 'sprintflow_token';
 
+// Empty in local dev (Vite proxies /api). In production it is the Render backend URL.
+const API_BASE = import.meta.env.VITE_API_URL ?? '';
+
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t: string | null) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
 
@@ -11,7 +14,7 @@ export class ApiError extends Error {
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}/api${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
