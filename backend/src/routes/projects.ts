@@ -6,6 +6,7 @@ import { HttpError } from '../lib/errors';
 import { getMembership, requireRole } from '../lib/access';
 import { cacheDel, cacheGet, cacheKeys, cacheSet } from '../lib/redis';
 import { emitToProject } from '../lib/realtime';
+import { logActivity } from '../lib/activity';
 import { requireAuth, AuthedRequest } from '../middleware/requireAuth';
 
 const router = Router();
@@ -22,6 +23,13 @@ router.post('/workspaces/:workspaceId/projects', async (req: AuthedRequest, res)
   const data = projectSchema.parse(req.body);
   const project = await prisma.project.create({ data: { name: data.name, workspaceId } });
 
+  await logActivity({
+    action: 'PROJECT_CREATED',
+    summary: `created project "${project.name}"`,
+    workspaceId,
+    projectId: project.id,
+    actorId: req.userId!,
+  });
   await cacheDel(cacheKeys.workspaceProjects(workspaceId));
   res.status(201).json({ project });
 });
@@ -62,9 +70,16 @@ router.delete('/projects/:projectId', async (req: AuthedRequest, res) => {
   const me = await getMembership(req.userId!, project.workspaceId);
   requireRole(me.role, [Role.ADMIN]);
 
-    // Tell anyone viewing this board before it disappears.
+  // Logged before the delete. The log has no foreign key to the project, so it survives the deletion.
+  await logActivity({
+    action: 'PROJECT_DELETED',
+    summary: `deleted project "${project.name}"`,
+    workspaceId: project.workspaceId,
+    projectId: project.id,
+    actorId: req.userId!,
+  });
+  // Tell anyone viewing this board before it disappears.
   emitToProject(project.id, 'project:deleted', { id: project.id });
-  
   await prisma.project.delete({ where: { id: project.id } });
 
   // Tasks are deleted with the project, so clear both cache entries.

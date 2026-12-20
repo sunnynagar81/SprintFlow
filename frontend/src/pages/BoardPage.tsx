@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, Project, Role, Task, TaskStatus, WorkspaceDetail } from '../api';
 import { useAuth } from '../auth';
 import Avatar from '../components/Avatar';
+import ActivityFeed from '../components/ActivityFeed';
 import TaskModal from '../components/TaskModal';
 import { useToast } from '../components/Toast';
 import { getSocket } from '../lib/socket';
@@ -221,6 +222,8 @@ export default function BoardPage() {
           </section>
         ))}
       </div>
+
+        <ActivityFeed projectId={projectId} />
 
       {creatingIn && (
         <TaskModal

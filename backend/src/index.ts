@@ -6,6 +6,7 @@ import authRoutes from './routes/auth';
 import workspaceRoutes from './routes/workspaces';
 import projectRoutes from './routes/projects';
 import taskRoutes from './routes/tasks';
+import activityRoutes from './routes/activity';
 import { errorHandler } from './middleware/errorHandler';
 import { redisStatus } from './lib/redis';
 import { initSocket } from './lib/socket';
@@ -22,6 +23,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/workspaces', workspaceRoutes);
 app.use('/api', projectRoutes);
 app.use('/api', taskRoutes);
+app.use('/api', activityRoutes);
 
 app.use(errorHandler);
 

@@ -6,10 +6,17 @@ import { HttpError } from '../lib/errors';
 import { getMembership } from '../lib/access';
 import { cacheDel, cacheGet, cacheKeys, cacheSet } from '../lib/redis';
 import { emitToProject } from '../lib/realtime';
+import { logActivity } from '../lib/activity';
 import { requireAuth, AuthedRequest } from '../middleware/requireAuth';
 
 const router = Router();
 router.use(requireAuth);
+
+const STATUS_LABEL: Record<TaskStatus, string> = {
+  TODO: 'To Do',
+  IN_PROGRESS: 'In Progress',
+  DONE: 'Done',
+};
 
 const createTaskSchema = z.object({
   title: z.string().trim().min(1).max(200),
@@ -89,6 +96,14 @@ router.post('/projects/:projectId/tasks', async (req: AuthedRequest, res) => {
     include: { assignee: { select: { id: true, name: true } } },
   });
 
+  await logActivity({
+    action: 'TASK_CREATED',
+    summary: `created task "${task.title}"`,
+    workspaceId: project.workspaceId,
+    projectId: project.id,
+    actorId: req.userId!,
+    metadata: { taskId: task.id },
+  });
   await cacheDel(cacheKeys.projectTasks(project.id));
   emitToProject(project.id, 'task:created', { task, actorId: req.userId });
   res.status(201).json({ task });
@@ -113,6 +128,34 @@ router.patch('/tasks/:taskId', async (req: AuthedRequest, res) => {
     include: { assignee: { select: { id: true, name: true } } },
   });
 
+  // Record what changed. A status change is logged as a move, anything else as an edit.
+  const workspaceId = task.project.workspaceId;
+  if (data.status !== undefined && data.status !== task.status) {
+    await logActivity({
+      action: 'TASK_MOVED',
+      summary: `moved "${updated.title}" from ${STATUS_LABEL[task.status]} to ${STATUS_LABEL[updated.status]}`,
+      workspaceId,
+      projectId: task.projectId,
+      actorId: req.userId!,
+      metadata: { taskId: task.id, from: task.status, to: updated.status },
+    });
+  } else {
+    const changed: string[] = [];
+    if (data.title !== undefined && data.title !== task.title) changed.push('title');
+    if (data.description !== undefined && data.description !== task.description) changed.push('description');
+    if (data.assigneeId !== undefined && data.assigneeId !== task.assigneeId) changed.push('assignee');
+    if (changed.length > 0) {
+      await logActivity({
+        action: 'TASK_UPDATED',
+        summary: `updated the ${changed.join(', ')} of "${updated.title}"`,
+        workspaceId,
+        projectId: task.projectId,
+        actorId: req.userId!,
+        metadata: { taskId: task.id, changed },
+      });
+    }
+  }
+
   await cacheDel(cacheKeys.projectTasks(task.projectId));
   emitToProject(task.projectId, 'task:updated', { task: updated, actorId: req.userId });
   res.json({ task: updated });
@@ -132,6 +175,14 @@ router.delete('/tasks/:taskId', async (req: AuthedRequest, res) => {
 
   await prisma.task.delete({ where: { id: task.id } });
 
+  await logActivity({
+    action: 'TASK_DELETED',
+    summary: `deleted task "${task.title}"`,
+    workspaceId: task.project.workspaceId,
+    projectId: task.projectId,
+    actorId: req.userId!,
+    metadata: { taskId: task.id },
+  });
   await cacheDel(cacheKeys.projectTasks(task.projectId));
   emitToProject(task.projectId, 'task:deleted', { id: task.id, actorId: req.userId });
   res.status(204).end();

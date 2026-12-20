@@ -30,6 +30,7 @@ model User {
   memberships  Membership[]
   createdTasks Task[]       @relation("TaskCreator")
   assignedTasks Task[]      @relation("TaskAssignee")
+  activities    ActivityLog[]
 }
 
 model Workspace {
@@ -80,4 +81,30 @@ model Task {
   updatedAt   DateTime   @updatedAt
 
   @@index([projectId])
+}
+
+enum ActivityAction {
+  TASK_CREATED
+  TASK_UPDATED
+  TASK_MOVED
+  TASK_DELETED
+  PROJECT_CREATED
+  PROJECT_DELETED
+  MEMBER_ADDED
+}
+
+// Append-only history. projectId is not a foreign key on purpose: the log of a deleted project must survive.
+model ActivityLog {
+  id          String         @id @default(cuid())
+  action      ActivityAction
+  summary     String
+  workspaceId String
+  projectId   String?
+  actorId     String
+  actor       User           @relation(fields: [actorId], references: [id], onDelete: Cascade)
+  metadata    Json?
+  createdAt   DateTime       @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([workspaceId, createdAt])
 }
